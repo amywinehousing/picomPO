@@ -3,7 +3,7 @@
 A Picom v13 build for mixed-refresh X11 desktops, based on upstream commit
 `244c7957`. The modified XRender backend uses X Present to schedule updates
 separately for each display controller. The desktop is still composited as one
-scene. The tested layout uses a 60 Hz Samsung on the left and a 144 Hz MSI on
+scene. The tested layout uses a 60 Hz on the left and a 144 Hz on
 the right, both at 1920×1080.
 
 ## Run the included build
@@ -18,8 +18,8 @@ in an X11 session with no other compositor active.
 
 ```sh
 ./bin/picom --version
-./picom-daily --check
-./picom-daily
+./picom --check
+./picom
 ```
 
 The check previews the selected command and NVIDIA mode without applying changes.
@@ -50,20 +50,6 @@ PICOM_DEBUG=per_output_present ./bin/picom --backend xrender --vsync --log-level
 
 Look for a separate `Per-output Present CRTC` line for each display controller.
 If the server cannot support this mode, Picom can fall back to ordinary XRender.
-
-### Start with dwm
-
-If this folder is at `~/Documents/investigation/picomPO`, replace the current
-Picom launch and following PID tracking line in `~/src/rice/post/session`
-with the following two lines. Keep the preceding `wm=$!` line.
-
-```sh
-"$HOME/Documents/investigation/picomPO/picom-daily" --log-file "$state_dir/picom.log" &
-pids="$pids $wm $!"
-```
-
-Adjust the path if you move the folder. Keep only one compositor startup entry.
-To switch back, restore the previous two lines and start a new session.
 
 ## Build from source
 
