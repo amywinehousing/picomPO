@@ -1,0 +1,107 @@
+project('picom', 'c', version: '13',
+        default_options: ['c_std=c11', 'warning_level=1'])
+
+cc = meson.get_compiler('c')
+
+add_global_arguments('-DPICOM_VERSION="v'+meson.project_version()+'"', language: 'c')
+add_global_arguments('-DPICOM_FULL_VERSION="picomPO (Picom v13, 244c7957)"', language: 'c')
+
+if get_option('buildtype') == 'release'
+	add_global_arguments('-DNDEBUG', language: 'c')
+endif
+
+if get_option('sanitize')
+	sanitizers = ['address', 'undefined']
+	if cc.has_argument('-fsanitize=integer')
+		sanitizers += ['integer']
+	endif
+	if cc.has_argument('-fsanitize=nullability')
+		sanitizers += ['nullability']
+	endif
+	add_global_arguments('-fsanitize='+','.join(sanitizers), language: 'c')
+	add_global_link_arguments('-fsanitize='+','.join(sanitizers), language: 'c')
+	if cc.has_argument('-fno-sanitize=unsigned-integer-overflow')
+		add_global_arguments('-fno-sanitize=unsigned-integer-overflow', language: 'c')
+	endif
+	if cc.has_argument('-fno-sanitize=unsigned-shift-base')
+
+		add_global_arguments('-fno-sanitize=unsigned-shift-base', language: 'c')
+	endif
+endif
+
+if get_option('llvm_coverage')
+	if cc.get_id() != 'clang'
+		error('option \'llvm_coverage\' requires clang')
+	endif
+	coverage_flags = ['-fprofile-instr-generate', '-fcoverage-mapping']
+	add_global_arguments(coverage_flags, language: 'c')
+	add_global_link_arguments(coverage_flags, language: 'c')
+endif
+
+if get_option('modularize')
+	if not cc.has_argument('-fmodules')
+		error('option \'modularize\' requires clang')
+	endif
+	add_global_arguments(['-fmodules',
+	                      '-fmodule-map-file='+
+	                      meson.current_source_dir()+
+	                      '/src/picom.modulemap'],
+	                     language: 'c')
+endif
+
+add_global_arguments('-D_GNU_SOURCE', language: 'c')
+
+if cc.has_header('stdc-predef.h')
+	add_global_arguments('-DHAS_STDC_PREDEF_H', language: 'c')
+endif
+
+if get_option('warning_level') != '0'
+  warns = [ 'cast-function-type', 'ignored-qualifiers', 'missing-parameter-type',
+            'nonnull', 'shadow', 'no-type-limits', 'old-style-declaration', 'override-init',
+            'sign-compare', 'type-limits', 'uninitialized', 'shift-negative-value',
+            'unused-but-set-parameter', 'unused-parameter', 'implicit-fallthrough=2',
+            'no-unknown-warning-option', 'no-missing-braces', 'conversion', 'empty-body',
+            'no-c2x-extensions' ]
+  bad_warns_ubsan = [
+    'no-format-overflow'
+
+  ]
+  if get_option('b_sanitize').contains('undefined') and cc.get_id() == 'gcc'
+    warns = warns + bad_warns_ubsan
+  endif
+  foreach w : warns
+          if cc.has_argument('-W'+w)
+                  add_global_arguments('-W'+w, language: 'c')
+          endif
+  endforeach
+endif
+
+test_h_dep = subproject('test.h').get_variable('test_h_dep')
+
+subdir('src')
+subdir('man')
+subdir('tools')
+subdir('include')
+
+install_data('bin/picom-trans', install_dir: get_option('bindir'))
+install_data('picom.desktop', install_dir: 'share/applications')
+install_data('picom.desktop', install_dir: get_option('sysconfdir') / 'xdg' / 'autostart')
+
+pkgconf = import('pkgconfig')
+
+picom_pc = pkgconf.generate(
+  name: 'picom-api',
+  description: 'picom API headers',
+  requires: [ 'pixman-1', 'xcb' ],
+  subdirs: 'picom',
+)
+
+if get_option('compton')
+	install_data('compton.desktop', install_dir: 'share/applications')
+	install_data('media/icons/48x48/compton.png',
+                     install_dir: 'share/icons/hicolor/48x48/apps')
+	install_data('media/compton.svg',
+                     install_dir: 'share/icons/hicolor/scalable/apps')
+
+	meson.add_install_script('meson/install.sh')
+endif

@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+import argparse
+import ctypes
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+
+binary = Path(__file__).resolve().parent / "bin" / "picom"
+args = argparse.ArgumentParser(description="Launch picomPO with per-monitor XRender presentation.")
+args.add_argument("--check", action="store_true", help="Show the chosen configuration without applying it")
+args.add_argument("--log-file")
+options = args.parse_args()
+logging = ["--log-file", options.log_file] if options.log_file else []
+
+
+def fallback(reason):
+    print(f"{reason}. Using system Picom.", file=sys.stderr)
+    if not options.check:
+        os.execv("/usr/bin/picom", ["picom", *logging])
+    sys.exit(0)
+
+
+def current():
+    result = subprocess.check_output(
+        ["nvidia-settings", "-t", "-q", "CurrentMetaMode"], text=True, timeout=5
+    )
+    return result.split("::", 1)[-1].strip()
+
+
+def enable(match):
+    block = match.group(0)
+    key = r"\bForceCompositionPipeline\s*=\s*[^,}]+"
+    if re.search(key, block, re.I):
+        return re.sub(key, "ForceCompositionPipeline=On", block, flags=re.I)
+    return block[:-1] + ", ForceCompositionPipeline=On}"
+
+
+def set_mode(mode):
+    subprocess.run(["nvidia-settings", "-a", "CurrentMetaMode=" + mode],
+                   stdout=subprocess.DEVNULL, check=True, timeout=6)
+
+
+def stop(*_):
+    raise KeyboardInterrupt
+
+
+def main():
+    lib = ctypes.CDLL("libX11.so.6")
+    lib.XOpenDisplay.restype = ctypes.c_void_p
+    display = ctypes.c_void_p(lib.XOpenDisplay(None))
+    if not display:
+        sys.exit("Run this from your X11 desktop.")
+    owner = lib.XGetSelectionOwner(display, lib.XInternAtom(display, b"_NET_WM_CM_S0", 0))
+    lib.XCloseDisplay(display)
+    if owner:
+        sys.exit("A compositor is already active. No changes made.")
+    if not os.access(binary, os.X_OK):
+        fallback("Local build unavailable")
+    try:
+        original = current()
+    except (OSError, subprocess.SubprocessError):
+        fallback("NVIDIA mode unavailable")
+    if not all(pos in original for pos in ("@1920x1080 +0+0", "@1920x1080 +1920+0")):
+        fallback("Outside the tested dual-monitor layout")
+    trial, count = re.subn(r"\{[^{}]*\}", enable, original)
+    if count != 2:
+        fallback("Unexpected NVIDIA mode format")
+    cmd = [str(binary), "--backend", "xrender", "--vsync", *logging]
+    if options.check:
+        print("NVIDIA:", trial)
+        print("PICOM_DEBUG=per_output_present", *cmd)
+        return 0
+
+    for sig in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(sig, stop)
+    applied = None
+    child = None
+    try:
+        if trial != original:
+            set_mode(trial)
+            applied = current()
+            if len(re.findall(r"\bForceCompositionPipeline\s*=\s*(On|1|True)\b", applied, re.I)) != 2:
+                sys.exit("NVIDIA did not confirm both composition pipelines.")
+        child = subprocess.Popen(cmd, env={**os.environ, "PICOM_DEBUG": "per_output_present"})
+        return child.wait()
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        for sig in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+            signal.signal(sig, signal.SIG_IGN)
+        if child and child.poll() is None:
+            child.send_signal(signal.SIGINT)
+            try:
+                child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+        if applied is not None:
+            try:
+                if current() == applied:
+                    set_mode(original)
+            except (OSError, subprocess.SubprocessError):
+                print("Could not restore NVIDIA settings. Check the display layout.", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
